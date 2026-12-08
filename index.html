@@ -29,9 +29,7 @@
       border-radius: 12px;
       border: none;
       cursor: pointer;
-      transition: transform 0.1s ease;
     }
-    button:active { transform: scale(0.98); }
     .btn-connect { background: #06b6d4; color: #000; }
     .btn-gps { background: #10b981; color: #fff; }
     .btn-test { background: #ec4899; color: #fff; }
@@ -58,16 +56,16 @@
 
   <div class="card">
     <h2>🦯 عصای هوشمند Raymon</h2>
-    <p style="color: #9ca3af; font-size: 14px;">تشخیص خودکار موانع و تقاطع‌ها</p>
+    <p style="color: #9ca3af; font-size: 14px;">تشخیص مقصد و هشدار ویبره</p>
 
     <button class="btn-connect" onclick="connectBLE()">۱. اتصال به عصا (بلوتوث)</button>
-    <button class="btn-gps" onclick="startTracking()">۲. فعال‌سازی ردیاب چهارراه (GPS)</button>
+    <button class="btn-gps" onclick="startTracking()">۲. فعال‌سازی ردیاب (GPS)</button>
     <button class="btn-test" onclick="sendVibrate()">تست دستی ویبره 📳</button>
 
     <div class="status-box">
       <div>وضعیت اتصال: <span id="bleStatus" class="badge badge-off">قطع</span></div>
-      <div style="margin-top: 8px;">موقعیت: <span id="gpsStatus">غیرفعال</span></div>
-      <div style="margin-top: 8px; color: #38bdf8;" id="infoText">منتظر شروع...</div>
+      <div style="margin-top: 8px;">موقعیت شما: <span id="gpsStatus">غیرفعال</span></div>
+      <div style="margin-top: 8px; color: #38bdf8;" id="infoText">منتظر اتصال...</div>
     </div>
   </div>
 
@@ -75,17 +73,19 @@
     const SERVICE_UUID = "a1530001-8c58-4d2c-9626-f2917cbdf13a";
     const CHAR_UUID    = "a1530002-8c58-4d2c-9626-f2917cbdf13a";
 
+    // مختصات هدف شما
+    const TARGET_LAT = 35.805528;
+    const TARGET_LON = 51.412420;
+
     let bleChar = null;
-    let junctions = [];
-    let lastQueryTime = 0;
-    let lastAlertTime = 0;
+    let lastVibrateAlertTime = 0;
 
     // ۱. اتصال به بلوتوث عصا
     async function connectBLE() {
       const bleBadge = document.getElementById("bleStatus");
       const info = document.getElementById("infoText");
       try {
-        info.innerText = "در حال جستجوی عصا...";
+        info.innerText = "در حال جستجو برای Raymon-Cane...";
         const device = await navigator.bluetooth.requestDevice({
           filters: [{ name: 'Raymon-Cane' }],
           optionalServices: [SERVICE_UUID]
@@ -97,94 +97,48 @@
 
         bleBadge.className = "badge badge-on";
         bleBadge.innerText = "متصل شد";
-        info.innerText = "عصا آماده کار است!";
+        info.innerText = "عصا با موفقیت وصل شد!";
       } catch (err) {
-        info.innerText = "خطا در بلوتوث: " + err;
+        info.innerText = "خطا در اتصال: " + err;
       }
     }
 
     // ۲. ارسال فرمان ویبره به عصا
     async function sendVibrate() {
       if (!bleChar) {
-        alert("لطفاً اول دکمه اتصال به عصا را بزنید.");
+        alert("لطفاً اول به عصا متصل شوید!");
         return;
       }
       try {
         const enc = new TextEncoder();
         await bleChar.writeValue(enc.encode("V"));
-        document.getElementById("infoText").innerText = "📳 ویبره ارسال شد!";
+        document.getElementById("infoText").innerText = "📳 ویبره فعال شد!";
       } catch (e) {
-        console.error("خطا در ویبره:", e);
+        console.error("خطا در ارسال ویبره:", e);
       }
     }
 
-    // ۳. شروع ردیابی لوکیشن گوشی
+    // ۳. روشن کردن GPS گوشی
     function startTracking() {
       if (!navigator.geolocation) {
-        alert("مرورگر شما از GPS پشتیبانی نمی‌کند.");
+        alert("مرورگر شما از موقعیت مکانی پشتیبانی نمی‌کند.");
         return;
       }
-
-      document.getElementById("gpsStatus").innerText = "در حال دریافت مختصات...";
+      document.getElementById("gpsStatus").innerText = "در حال گرفتن موقعیت...";
       navigator.geolocation.watchPosition(onLocationUpdate, onLocationError, {
         enableHighAccuracy: true,
-        maximumAge: 3000,
+        maximumAge: 1000,
         timeout: 10000
       });
     }
 
     function onLocationError(err) {
-      document.getElementById("gpsStatus").innerText = "خطای GPS: " + err.message;
+      document.getElementById("gpsStatus").innerText = "خطا در GPS: " + err.message;
     }
 
-    // ۴. هر زمان لوکیشن کاربر تکان خورد
-    async function onLocationUpdate(position) {
-      const lat = position.coords.latitude;
-      const lon = position.coords.longitude;
-      document.getElementById("gpsStatus").innerText = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-
-      const now = Date.now();
-
-      // هر ۴۰ ثانیه یک بار تقاطع‌های اطراف (شعاع ۱۵۰ متری) را از OpenStreetMap استعلام می‌گیرد
-      if (now - lastQueryTime > 40000) {
-        lastQueryTime = now;
-        fetchNearbyJunctions(lat, lon);
-      }
-
-      // بررسی فاصله با نزدیک‌ترین تقاطع‌های کشف شده
-      checkDistanceToJunctions(lat, lon);
-    }
-
-    // استعلام آنلاین تقاطع‌ها و چهارراه‌ها
-    async function fetchNearbyJunctions(lat, lon) {
-      const info = document.getElementById("infoText");
-      info.innerText = "در حال اسکن چهارراه‌های اطراف...";
-
-      // کوئری برای گرفتن تقاطع‌ها در شعاع ۱۵۰ متری
-      const query = `
-        [out:json][timeout:10];
-        (
-          node["highway"="traffic_signals"](around:150,${lat},${lon});
-          node["highway"="crossing"](around:150,${lat},${lon});
-          node["highway"="give_way"](around:150,${lat},${lon});
-        );
-        out body;
-      `;
-      const url = "https://overpass-api.de/api/interpreter?data=" + encodeURIComponent(query);
-
-      try {
-        const res = await fetch(url);
-        const data = await res.json();
-        junctions = data.elements || [];
-        info.innerText = `تعداد ${junctions.length} تقاطع در اطراف شناسایی شد.`;
-      } catch (e) {
-        console.log("خطا در دریافت تقاطع‌ها:", e);
-      }
-    }
-
-    // محاسبه فاصله بر حسب متر بین دو نقطه (فرمول هاورسین)
+    // ۴. فرمول محاسبه فاصله دو نقطه جغرافیایی (بر حسب متر)
     function getDistance(lat1, lon1, lat2, lon2) {
-      const R = 6371e3; // شعاع زمین به متر
+      const R = 6371e3;
       const dLat = (lat2 - lat1) * Math.PI / 180;
       const dLon = (lon2 - lon1) * Math.PI / 180;
       const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
@@ -194,20 +148,25 @@
       return R * c;
     }
 
-    // بررسی فاصله؛ اگر زیر ۲۵ متر بود، ویبره بزن
-    function checkDistanceToJunctions(lat, lon) {
-      const now = Date.now();
-      // جلوگیری از ویبره زدن پشت سر هم (حداقل ۱۰ ثانیه بین هر ویبره فاصله باشد)
-      if (now - lastAlertTime < 10000) return;
+    // ۵. آپدیت لحظه‌ای لوکیشن و بررسی فاصله تا نقطه هدف
+    function onLocationUpdate(position) {
+      const lat = position.coords.latitude;
+      const lon = position.coords.longitude;
+      document.getElementById("gpsStatus").innerText = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 
-      for (let j of junctions) {
-        const dist = getDistance(lat, lon, j.lat, j.lon);
-        if (dist <= 25) { // فاصله کمتر از ۲۵ متر به تقاطع
-          document.getElementById("infoText").innerText = `⚠️ تقاطع در ${Math.round(dist)} متری! ویبره زده شد.`;
+      const distanceToTarget = getDistance(lat, lon, TARGET_LAT, TARGET_LON);
+      const distRound = Math.round(distanceToTarget);
+
+      const now = Date.now();
+      // اگر فاصله زیر ۲۵ متر شد و حداقل ۶ ثانیه از ویبره قبلی گذشته بود
+      if (distanceToTarget <= 25) {
+        document.getElementById("infoText").innerText = `⚠️ به نقطه هدف رسیدی! فاصله: ${distRound} متر`;
+        if (now - lastVibrateAlertTime > 6000) {
           sendVibrate();
-          lastAlertTime = now;
-          break;
+          lastVibrateAlertTime = now;
         }
+      } else {
+        document.getElementById("infoText").innerText = `فاصله تا نقطه هدف: ${distRound} متر`;
       }
     }
   </script>
